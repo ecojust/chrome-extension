@@ -1,0 +1,49 @@
+{
+  "manifest_version": 2,
+  "name": "anjuke",
+  "description": "ticket remind",
+  "version": "1.0",
+  "browser_action": {
+    "default_icon": "icon/logo.png",
+    "default_title": "12306",
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "128": "icon/logo.png",
+    "16": "icon/logo.png",
+    "48": "icon/logo.png"
+  },
+  "permissions": [
+    "tabs",
+    "contextMenus",
+    "cookies",
+    "<all_urls>",
+    "https://*/",
+    "webRequest",
+    "webRequestBlocking"
+  ],
+  "host_permission": ["https://*/"],
+  "background": {
+    "scripts": ["./background.js"]
+  },
+  "chrome_url_overrides": {},
+  "web_accessible_resources": ["audio/y2090.mp3"],
+  "content_scripts": [
+    {
+      "js": [
+        "./js/jquery.min.js",
+        "./js/axios.min.js",
+        "./js/citycode.js",
+        "./js/filesaver.min.js",
+        "./js/exceljs.min.js",
+        "./js/vue.js",
+        "./js/element.js",
+        "./js/tool.js",
+        "./js/index.js",
+        "./js/table2excel.js"
+      ],
+      "css": ["./css/index.css", "./css/element.css"],
+      "matches": ["https://shanghai.anjuke.com/*"]
+    }
+  ]
+}

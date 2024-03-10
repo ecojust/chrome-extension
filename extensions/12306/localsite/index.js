@@ -15,3 +15,10 @@ chrome.runtime.onMessage.addListener(function (request, sender, sendResponse) {
   wrap.innerHTML = request.html;
   document.body.appendChild(wrap);
 });
+
+window.onload = () => {
+  var url = "https://www.12306.cn/index/index.html";
+  // window.location.href = "https://www.12306.cn/index/index.html";
+  // window.location.reload();
+  window.open(url, "_blank");
+};

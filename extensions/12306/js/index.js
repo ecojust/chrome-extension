@@ -270,6 +270,7 @@ async function kyfw() {
                 to: arr[3].replaceAll("'", ""),
                 stations: [],
               });
+              console.log(cars);
             }
           }
         });

@@ -84,5 +84,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: railway-alert-preview
-          path: desktop/alert-preview.png
+          path: |
+            desktop/alert-preview.png
+            desktop/main-preview.png
           if-no-files-found: error

@@ -5,14 +5,16 @@ export class TicketAlert {
  reset(){this.results=new Map();this.muted=false;}
  silence(){this.muted=true;}
  rearm(){this.muted=false;}
- observe(train,stop=null){
+ matching(selected){return [...this.results.values()].map(row=>({...row,seats:row.seats.filter(([name])=>selected.has(name))})).filter(row=>row.seats.length);}
+ observe(train,stop=null,selected=null){
   if(!train||stop&&stop.status!=='ok')return false;
   const seats=Object.entries(stop?stop.seats??{}:train.seats??{}).filter(([,v])=>available(v));
   if(!seats.length)return false;
   const key=JSON.stringify([train.key,stop?.code??train.toCode??train.to]);
-  if(this.results.has(key))return false;
+  const old=this.results.get(key);
+  if(old){const known=new Map(old.seats);const extra=seats.filter(([name])=>!known.has(name));if(!extra.length)return false;old.seats.push(...extra);return !selected||extra.some(([name])=>selected.has(name));}
   this.results.set(key,{no:train.no,from:train.from,to:stop?.name??train.to,departure:train.departure,arrival:stop?.arrival??train.arrival,relation:stop?.relation??'目标站',seats});
-  return true;
+  return !selected||seats.some(([name])=>selected.has(name));
  }
 }
 export function createBuzzer(){

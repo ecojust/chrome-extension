@@ -16,3 +16,14 @@ test('buzzer loops one buffer, stops explicitly, supports repeat and delayed aud
  globalThis.AudioContext=class{constructor(){ctx=this;this.sampleRate=1000;this.state='suspended';this.destination={};}async resume(){this.state='running';}createBuffer(n,len){return {getChannelData:()=>new Float32Array(len)}}createBufferSource(){return {connect(){},disconnect(){},start(){assert.equal(this.loop,true);starts++},stop(){stops++}}}};
  try{const b=createBuzzer();b.start();assert.equal(starts,0);b.unlock();await Promise.resolve();assert.equal(starts,1);b.start();assert.equal(starts,1);b.stop();assert.equal(stops,1);b.start();assert.equal(starts,2);b.stop();assert.equal(stops,2);}finally{delete globalThis.AudioContext;}
 });
+
+test('seat selections gate notifications without discarding unselected results',()=>{
+ const a=new TicketAlert(),selected=new Set(['一等座']);
+ assert.equal(a.observe(train,null,selected),false);
+ assert.equal(a.results.size,1);assert.equal(a.matching(selected).length,0);
+ assert.equal(a.matching(new Set(['二等座'])).length,1);
+ assert.equal(a.observe(train,{code:'NJH',name:'南京南',status:'ok',seats:{'一等座':'有','二等座':'3'}},selected),true);
+ assert.deepEqual(a.matching(selected)[0].seats,[['一等座','有']]);
+ assert.equal(a.observe(train,{code:'NJH',name:'南京南',status:'ok',seats:{'一等座':'有'}},selected),false);
+ assert.equal(a.matching(new Set()).length,0);
+});

@@ -1,6 +1,6 @@
 [package]
 name = "railway-route"
-version = "0.2.2"
+version = "0.2.3"
 description = "Railway route ticket availability"
 edition = "2021"
 [build-dependencies]

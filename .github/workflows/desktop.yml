@@ -24,8 +24,21 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run package
+      - name: Sign and archive macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app=$(printf "%s\n" dist/*/*.app | head -n 1)
+          test -d "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" dist/RailwayRoute-macOS.zip
+      - name: Archive Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/RailwayRoute-win32-*/ -DestinationPath dist/RailwayRoute-Windows.zip
       - uses: actions/upload-artifact@v4
         with:
           name: railway-desktop-${{ runner.os }}-${{ runner.arch }}
-          path: desktop/dist/
+          path: desktop/dist/*.zip
           if-no-files-found: error

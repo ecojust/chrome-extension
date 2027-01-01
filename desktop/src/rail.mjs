@@ -1,3 +1,4 @@
+import {RequestPacer} from './pacing.mjs';
 import bundledStations from './stations.json' with { type: 'json' };
 export {bundledStations};
 const checkAbort=signal=>{if(signal?.aborted)throw signal.reason??new DOMException('Aborted','AbortError');};
@@ -44,12 +45,11 @@ export function parseStops(raw, train, rows=bundledStations){
 }
 export const hasSeats=seats=>Object.values(seats??{}).some(x=>x==='有'||(/^\d+$/.test(x)&&Number(x)>0));
 export class RailAPI {
- constructor(fetcher=fetch,{interval=1800}={}){this.fetch=fetcher;this.interval=interval;this.last=0;this.queryPath='/otn/leftTicket/queryG';this.rows=bundledStations;}
+ constructor(fetcher=fetch,{interval,pacer,onWait=()=>{}}={}){this.fetch=fetcher;this.pacer=pacer??new RequestPacer(interval===undefined?{}:{min:interval,max:interval,batch:0});this.onWait=onWait;this.queryPath='/otn/leftTicket/queryG';this.rows=bundledStations;}
  async get(path,params={},signal,expect='json'){
   checkAbort(signal);
-  const wait=Math.max(0,this.last+this.interval-Date.now());
-  if(wait) await new Promise((resolve,reject)=>{const abort=()=>{clearTimeout(t);reject(signal.reason);};const t=setTimeout(()=>{signal?.removeEventListener('abort',abort);resolve();},wait);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();});
-  checkAbort(signal);this.last=Date.now();
+  await this.pacer.before(signal,this.onWait);
+  checkAbort(signal);
   const url=new URL(path,ORIGIN);for(const [k,v] of Object.entries(params))url.searchParams.set(k,v);
   // Compatible with older macOS WebKit: use a normal AbortController.
   const controller=new AbortController();
@@ -59,17 +59,18 @@ export class RailAPI {
   const timer=setTimeout(()=>controller.abort(),20000);
   try{
    const response=await this.fetch(url.toString(),{signal:controller.signal,headers:{Accept:expect==='json'?'application/json, text/plain, */*':'text/html, */*'}});
-   if(response.status===403||response.status===429||response.status===503)throw Error('12306 暂时限制访问或服务繁忙，已停止查询。请稍后再试。');
+   if(response.status===403||response.status===429||response.status===503){this.pacer.block(response.headers.get('Retry-After'));throw Error('12306 暂时限制访问或服务繁忙，已停止查询。请稍后在官方页面核对。');}
    if(!response.ok)throw Error('12306 响应 HTTP '+response.status);
    const body=await response.text();
    if(expect==='text')return body;
-   try{return JSON.parse(body.replace(/^\uFEFF/,''));}catch{throw Error('12306 返回了非数据页面，已停止查询。请在官方页面核对或稍后再试。');}
-  }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
+   try{return JSON.parse(body.replace(/^\uFEFF/,''));}catch{this.pacer.block();throw Error('12306 返回了非数据页面，已停止查询。请在官方页面核对或稍后再试。');}
+  }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);this.pacer.finish();}
  }
  async init(signal){
   const html=await this.get('/otn/leftTicket/init',{},signal,'text');
   const p=html.match(/CLeftTicketUrl\s*=\s*['"]leftTicket\/(query[A-Za-z0-9]*)['"]/);
-  if(p)this.queryPath='/otn/leftTicket/'+p[1];
+  if(!p){this.pacer.block();throw Error('12306 未返回正常查询入口，已停止。请在官方页面核对。');}
+  this.queryPath='/otn/leftTicket/'+p[1];
  }
  async tickets(from,to,date,signal){return parseTickets(await this.get(this.queryPath,{'leftTicketDTO.train_date':date,'leftTicketDTO.from_station':from,'leftTicketDTO.to_station':to,purpose_codes:'ADULT'},signal),this.rows);}
  async stops(t,date,signal){return parseStops(await this.get('/otn/czxx/queryByTrainNo',{train_no:t.id,from_station_telecode:t.fromCode,to_station_telecode:t.toCode,depart_date:date},signal),t,this.rows);}

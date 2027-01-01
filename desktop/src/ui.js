@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id), seatNames=['商务座','一等座','二等座','软卧','硬卧','硬座','无座'];
-let trains=[],selected=null,running=false;
+let trains=[],selected=null,running=false,paceTimer=null,phaseLabel='';
+function clearPace(){clearInterval(paceTimer);paceTimer=null;}
 const available=v=>v==='有'||(/^\d+$/.test(v??'')&&Number(v)>0);
 const has=s=>Object.values(s??{}).some(available);
 const short=t=>t.stops.some(s=>s.relation==='目标前'&&s.status==='ok'&&has(s.seats));
@@ -25,9 +26,10 @@ function render(){
   $('stops').append(row);
  }
 }
-function busy(value){running=value;$('start').disabled=value;$('cancel').disabled=!value;$('from').disabled=value;$('to').disabled=value;$('date').disabled=value;$('swap').disabled=value;$('dot').className=value?'busy':'';if(!value)$('progress').hidden=true;}
+function busy(value){if(!value)clearPace();running=value;$('start').disabled=value;$('cancel').disabled=!value;$('from').disabled=value;$('to').disabled=value;$('date').disabled=value;$('swap').disabled=value;$('dot').className=value?'busy':'';if(!value)$('progress').hidden=true;}
 function onEvent(e){
- if(e.type==='phase'){$('status').textContent=e.text;const p=$('progress');p.hidden=false;if(e.total){p.max=e.total;p.value=e.done??0;}else p.removeAttribute('value');}
+ if(e.type==='phase'){clearPace();phaseLabel=e.text;$('status').textContent=e.text;const p=$('progress');p.hidden=false;if(e.total){p.max=e.total;p.value=e.done??0;}else p.removeAttribute('value');}
+ if(e.type==='pace'){clearPace();const end=Date.now()+e.ms;const update=()=>{const seconds=Math.max(0,Math.ceil((end-Date.now())/1000));$('status').textContent=seconds?phaseLabel+' · '+(e.batchRest?'批次休息':'低频等待')+' '+seconds+' 秒':phaseLabel;if(!seconds)clearPace();};paceTimer=setInterval(update,250);update();}
  if(e.type==='trains'){trains=e.trains;selected=trains[0]?.key??null;render();}
  if(e.type==='route'){let t=trains.find(t=>t.key===e.key);if(t)t.stops=e.stops;render();}
  if(e.type==='segment'){let t=trains.find(t=>t.key===e.key);const i=t?.stops.findIndex(s=>s.code===e.stop.code&&s.name===e.stop.name);if(i>=0)t.stops[i]=e.stop;render();}

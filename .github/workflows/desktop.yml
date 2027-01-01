@@ -60,7 +60,7 @@ jobs:
           path: desktop/artifacts/*
           if-no-files-found: error
   ui-smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: desktop

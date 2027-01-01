@@ -19,3 +19,8 @@ test('native bridge maps official errors and opens fixed external destination',a
  b.listen(e=>events.push(e));await b.official();assert.equal(opened,1);
  assert.ok((await b.start(request)).error);assert.match(events.at(-1).text,/限制访问/);
 });
+
+test('locked unmatched station is rejected before any network request',async()=>{
+ let calls=0;const b=createRailBridge(async()=>{calls++;throw Error('unexpected network');},async()=>{});
+ const result=await b.start({...request,from:'虹桥',fromLocked:true});assert.ok(result.error);assert.equal(calls,0);
+});

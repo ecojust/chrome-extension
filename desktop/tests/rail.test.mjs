@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {resolveStation,parseTickets,parseStops,scan,hasSeats,dateCN,RailAPI,bundledStations} from '../src/rail.mjs';
+import {resolveStation,resolveStationSelection,parseTickets,parseStops,scan,hasSeats,dateCN,RailAPI,bundledStations} from '../src/rail.mjs';
 const code=n=>resolveStation(n+'（车站）').code;
 const date=dateCN();
 function train(id,no,from,to,seat='无',departure='08:00'){
@@ -22,4 +22,28 @@ test('departure window inclusive, filters before route lookups and rejects rever
  const args={from:resolveStation('上海'),to:resolveStation('南京'),date,startTime:'09:00',endTime:'10:00'};
  const result=await scan(api,args,()=>{});assert.deepEqual(result.map(t=>t.no),['G200','D300']);assert.deepEqual(queried,['G200','D300']);
  await assert.rejects(scan(api,{...args,startTime:'17:00',endTime:'09:00'},()=>{}),/时间范围/);assert.equal(requests,1);
+});
+
+test('unlocked keyword matches station names, not whole city membership; locked selects exactly one',()=>{
+ const fuzzy=resolveStationSelection('上海'),exact=resolveStationSelection('上海',true);
+ assert.deepEqual(fuzzy.codes.sort(),['SHH','SNH','AOH','SXH','IMH'].sort());
+ assert.deepEqual(fuzzy.queryCodes,['SHH']);assert.deepEqual(exact.codes,['SHH']);
+ assert.deepEqual(resolveStationSelection('上海站',true).codes,['SHH']);
+ assert.deepEqual(resolveStationSelection('上海虹桥').queryCodes,['AOH']);
+ assert.equal(resolveStationSelection('虹桥',true),null);assert.equal(resolveStationSelection('不存在'),null);
+});
+test('independent endpoint locks filter actual stations before route lookups',async()=>{
+ const unrelated=train('d','G400','安亭北','南京','有');const variants=[A,B,C,unrelated];
+ for(const [fromLocked,toLocked,want] of [[false,false,['G100','G200','D300']],[true,false,['D300']],[false,true,['D300']],[true,true,['D300']]]){
+  const calls=[],seen=[];const api={rows:bundledStations,init:async()=>{},tickets:async(a,b)=>{calls.push(a+'|'+b);return structuredClone(variants);},stops:async t=>{seen.push(t.no);return stops(t);}};
+  const result=await scan(api,{from:resolveStationSelection('上海',fromLocked),to:resolveStationSelection('南京',toLocked),date},()=>{});
+  assert.deepEqual(result.map(t=>t.no),want);assert.deepEqual(seen,want);assert.equal(calls[0],'SHH|NJH');assert.equal(calls.length,new Set(calls).size);
+ }
+});
+test('keyword spanning cities queries distinct pairs sequentially and limits overly broad search',async()=>{
+ const rows=[['甲','AAA','甲'],['甲东','AAB','甲'],['外甲','AAC','外甲'],['乙','BBB','乙'],['乙南','BBC','乙']];
+ const from=resolveStationSelection('甲',false,rows),to=resolveStationSelection('乙',false,rows);
+ const calls=[];const api={rows,init:async()=>{},tickets:async(a,b)=>{calls.push(a+'|'+b);return [];},stops:async()=>{throw Error('unexpected');}};
+ await scan(api,{from,to,date},()=>{});assert.deepEqual(calls,['AAA|BBB','AAC|BBB']);
+ let init=0;await assert.rejects(scan({...api,init:async()=>init++},{from:{name:'多',code:'AAA',queryCodes:Array.from({length:13},(_,i)=>'A'+i)},to,date},()=>{}),/范围过广/);assert.equal(init,0);
 });

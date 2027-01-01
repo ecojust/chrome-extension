@@ -134,3 +134,11 @@ header #quickMute{background:#ffefc5;border-color:#efce8c;color:#965c04}
 .seat-filter .seat-reset{color:#9c337a;background:#ffe7f2;border-color:#f2bfdc}
 .alert-results .empty{color:#f2d9ff}
 @media(max-width:1050px){.seat-filter{gap:8px;padding:6px 9px}.seat-options{gap:5px}.seat-filter button{padding:5px 8px}}
+
+.station-field{min-width:0}.station-field>label{display:flex;justify-content:space-between;align-items:center;gap:3px}.station-mode{color:#9256ac;font-size:10px;font-weight:650}
+.station-input{display:flex;align-items:center;gap:4px;min-width:0}.station-input input{flex:1;width:0;min-width:0}
+.station-lock{flex:0 0 32px;height:40px;margin-top:5px;padding:6px;border:1px solid #dfc6e8;background:#fffdf9;color:#945bb3;border-radius:10px;display:grid;place-items:center}
+.station-lock svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.station-lock .lock-closed,.station-lock[aria-pressed=true] .lock-open{display:none}.station-lock[aria-pressed=true] .lock-closed{display:inline}
+.station-lock[aria-pressed=true]{color:#fff;background:#8039d7;border-color:#8039d7}.station-lock:hover:not(:disabled){border-color:#b583df}
+@media(max-height:700px){.station-lock{height:34px;flex-basis:29px;padding:5px}}

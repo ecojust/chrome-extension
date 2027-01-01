@@ -1,5 +1,5 @@
 import {RequestPacer} from './pacing.mjs';
-import {RailAPI,scan,resolveStation,stationOptions,dateCN} from './rail.mjs';
+import {RailAPI,scan,resolveStationSelection,stationOptions,dateCN} from './rail.mjs';
 export function createRailBridge(fetcher,openOfficial,pacer=new RequestPacer()){
  let active=null,listener=()=>{};
  return {
@@ -11,7 +11,7 @@ export function createRailBridge(fetcher,openOfficial,pacer=new RequestPacer()){
    if(active)return {error:'已有查询正在进行'};
    const controller=new AbortController();active=controller;
    try{
-    await scan(new RailAPI(fetcher,{pacer,onWait:info=>listener({type:'pace',...info})}),{from:resolveStation(args?.from),to:resolveStation(args?.to),date:String(args?.date??''),startTime:args?.startTime??'00:00',endTime:args?.endTime??'23:59'},event=>listener(event),controller.signal);
+    await scan(new RailAPI(fetcher,{pacer,onWait:info=>listener({type:'pace',...info})}),{from:resolveStationSelection(args?.from,args?.fromLocked===true),to:resolveStationSelection(args?.to,args?.toLocked===true),date:String(args?.date??''),startTime:args?.startTime??'00:00',endTime:args?.endTime??'23:59'},event=>listener(event),controller.signal);
     return {ok:true};
    }catch(err){
     const text=controller.signal.aborted?'已停止，保留已查询结果。':String(err?.message??err);

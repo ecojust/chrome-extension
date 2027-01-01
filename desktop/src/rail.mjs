@@ -16,6 +16,23 @@ export function resolveStation(value,rows=bundledStations){
  const s=String(value??'').trim(), opts=stationOptions(rows);
  return opts.find(x=>x.label===s)??opts.find(x=>x.name===s&&x.city)??opts.find(x=>x.name===s)??null;
 }
+// Match actual railway station names, not administrative city membership.
+export function resolveStationSelection(value,locked=false,rows=bundledStations){
+ let name=String(value??'').trim().replace(/（(?:全城|车站)）$/,'').trim();
+ if(!name)return null;
+ if(name.endsWith('站')&&!rows.some(([station])=>station===name)&&rows.some(([station])=>station===name.slice(0,-1)))name=name.slice(0,-1);
+ const actual=rows.filter(([station])=>locked?station===name:station.includes(name));
+ if(!actual.length)return null;
+ const groups=new Map();
+ for(const row of actual){const city=row[2]||row[1];if(!groups.has(city))groups.set(city,[]);groups.get(city).push(row);}
+ const queryCodes=[...new Set([...groups].flatMap(([city,group])=>{
+  // A recognised city's main code expands to all city stations. When the keyword
+  // is specific or no main code exists, query the exact matching station(s).
+  const representative=rows.find(([station,,area])=>station===city&&area===city);
+  return !locked&&group.length>1&&representative?[representative[1]]:group.map(row=>row[1]);
+ }))];
+ return {name,code:queryCodes[0],city:false,locked,codes:actual.map(row=>row[1]),queryCodes};
+}
 export function parseStationsJS(text){
  const data=text.match(/'(@[^']+)'|"(@[^"]+)"/);
  if(!data) throw Error('车站数据格式无效');
@@ -79,16 +96,23 @@ export async function scan(api,request,emit,signal){
  const {from,to,date,startTime="00:00",endTime="23:59"}=request;
  const validTime=t=>typeof t==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t);
  if(!validTime(startTime)||!validTime(endTime)||startTime>endTime)throw Error("请选择有效的出发时间范围，开始不能晚于结束。");
- if(!from||!to||from.name===to.name||from.code===to.code||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<dateCN())throw Error('请选择不同的出发/到达站及有效乘车日期。');
+ if(!from||!to||from.name===to.name||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<dateCN())throw Error('请选择不同的出发/到达站及有效乘车日期。');
  const rows=api.rows??bundledStations;
- const matches=(selection,code)=>selection.city?rows.some(x=>x[1]===code&&x[2]===selection.name):code===selection.code;
+ const matches=(selection,code)=>selection.codes?selection.codes.includes(code):selection.city?rows.some(x=>x[1]===code&&x[2]===selection.name):code===selection.code;
  const out=event=>{checkAbort(signal);emit(event);};
+ const directPairs=[...new Set((from.queryCodes??[from.code]).flatMap(a=>(to.queryCodes??[to.code]).filter(b=>a!==b).map(b=>a+'|'+b)))];
+ if(!directPairs.length)throw Error('请选择不同的出发和到达车站。');
+ if(directPairs.length>12)throw Error('站名匹配范围过广，请输入更具体的站名或使用精确锁定。');
  out({type:'phase',text:'查询全部直达车次…'});
  await api.init(signal);
- const initial=await api.tickets(from.code,to.code,date,signal);
- // Official city-level query expands recognized city codes; keep only actual requested endpoints.
+ const cache=new Map(),plan=new Map(),initial=[];
+ for(const [i,key] of directPairs.entries()){
+  if(directPairs.length>1)out({type:'phase',text:'查询直达站对 '+(i+1)+' / '+directPairs.length,done:i,total:directPairs.length});
+  const [a,b]=key.split('|'),list=await api.tickets(a,b,date,signal);
+  checkAbort(signal);cache.set(key,list);initial.push(...list);
+ }
+ // Keep only actual matching station names, even when an official city query expands.
  const trains=[...new Map(initial.filter(t=>matches(from,t.fromCode)&&matches(to,t.toCode)&&validTime(t.departure)&&t.departure>=startTime&&t.departure<=endTime).map(t=>[t.id+'|'+t.fromCode+'|'+t.toCode,t])).values()].sort((a,b)=>a.departure.localeCompare(b.departure));
- const cache=new Map([[from.code+'|'+to.code,initial]]), plan=new Map();
  for(const t of trains){t.key=t.id+'|'+t.fromCode+'|'+t.toCode;t.stops=[];}
  out({type:'trains',trains});
  for(let i=0;i<trains.length;i++){

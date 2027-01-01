@@ -2,6 +2,9 @@ import {TicketAlert,createBuzzer} from './alert.mjs';
 const $=id=>document.getElementById(id), seatNames=['商务座','一等座','二等座','软卧','硬卧','硬座','无座'];
 let trains=[],selected=null,running=false,paceTimer=null,phaseLabel='',lastRenderedTrain=null,alarmLatched=false;
 const selectedSeats=new Set(seatNames);
+const stationLocked={from:false,to:false};
+function setStationLock(key,value){stationLocked[key]=value;const b=$(key+'Lock');b.setAttribute('aria-pressed',String(value));b.title=value?'精确匹配；点击解锁':'模糊匹配；点击锁定';$(key+'Mode').textContent=value?'精确':'模糊';}
+for(const key of ['from','to'])$(key+'Lock').onclick=()=>setStationLock(key,!stationLocked[key]);
 const alerts=new TicketAlert(),buzzer=createBuzzer();
 function clearPace(){clearInterval(paceTimer);paceTimer=null;}
 const available=v=>v==='有'||(/^\d+$/.test(v??'')&&Number(v)>0);
@@ -62,7 +65,7 @@ $('showAlerts').onclick=openAlerts;$('closeAlert').onclick=closeAlerts;
 $('silenceAlert').onclick=()=>{if(alerts.muted){alerts.rearm();buzzer.unlock();if(matchedAlerts().length){alarmLatched=true;buzzer.start();}}else{alerts.silence();alarmLatched=false;buzzer.stop();}renderAlerts();};
 $('quickMute').onclick=()=>{alerts.silence();alarmLatched=false;buzzer.stop();renderAlerts();};
 $('ticketAlert').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeAlerts();}else if(e.key==='Tab'){e.preventDefault();(document.activeElement===$('silenceAlert')?$('closeAlert'):$('silenceAlert')).focus();}});
-function busy(value){if(!value)clearPace();running=value;$('start').disabled=value;$('cancel').disabled=!value;$('from').disabled=value;$('to').disabled=value;$('date').disabled=value;$('startTime').disabled=value;$('endTime').disabled=value;$('swap').disabled=value;$('dot').className=value?'busy':'';if(!value)$('progress').hidden=true;if(alerts.results.size)renderAlerts();}
+function busy(value){if(!value)clearPace();running=value;$('start').disabled=value;$('cancel').disabled=!value;$('from').disabled=value;$('to').disabled=value;$('date').disabled=value;$('startTime').disabled=value;$('endTime').disabled=value;$('swap').disabled=value;$('fromLock').disabled=value;$('toLock').disabled=value;$('dot').className=value?'busy':'';if(!value)$('progress').hidden=true;if(alerts.results.size)renderAlerts();}
 function onEvent(e){
  if(e.type==='phase'){clearPace();phaseLabel=e.text;$('status').textContent=e.text;const p=$('progress');p.hidden=false;if(e.total){p.max=e.total;p.value=e.done??0;}else p.removeAttribute('value');}
  if(e.type==='pace'){clearPace();const end=Date.now()+e.ms;const update=()=>{const seconds=Math.max(0,Math.ceil((end-Date.now())/1000));$('status').textContent=seconds?phaseLabel+' · '+(e.batchRest?'批次休息':'低频等待')+' '+seconds+' 秒':phaseLabel;if(!seconds)clearPace();};paceTimer=setInterval(update,250);update();}
@@ -72,10 +75,10 @@ function onEvent(e){
  if(e.type==='complete'){busy(false);$('status').textContent='完成：'+e.trains+' 趟车，'+e.segments+' 个额外区间；余票仅代表查询时刻。';render();}
  if(['error','cancelled'].includes(e.type)){busy(false);$('status').textContent=e.text;$('dot').className=e.type==='error'?'error':'';render();}
 }
-window.rail.stations().then(result=>{const options=result.options,today=result.today;for(const opt of options){const option=el('option',null);option.value=opt.label;$('stations').append(option);}$('date').min=today;$('date').value=today;});
+window.rail.stations().then(result=>{const options=result.options,today=result.today;const names=new Set(options.map(opt=>opt.name??opt.label.replace(/（(?:全城|车站)）$/,'')));for(const name of names){const option=el('option',null);option.value=name;$('stations').append(option);}$('date').min=today;$('date').value=today;});
 window.rail.listen(onEvent);
-$('form').onsubmit=async e=>{e.preventDefault();if(running)return;if(alarmLatched&&!alerts.muted){openAlerts();return;}alerts.reset();alarmLatched=false;buzzer.stop();buzzer.unlock();$('ticketAlert').hidden=true;renderAlerts();trains=[];selected=null;busy(true);render();try{const res=await window.rail.start({from:$('from').value,to:$('to').value,date:$('date').value,startTime:$('startTime').value,endTime:$('endTime').value});if(running&&res?.error)onEvent({type:'error',text:res.error});}catch(err){onEvent({type:'error',text:err.message});}};
-$('swap').onclick=()=>{const old=$('from').value;$('from').value=$('to').value;$('to').value=old;};
+$('form').onsubmit=async e=>{e.preventDefault();if(running)return;if(alarmLatched&&!alerts.muted){openAlerts();return;}alerts.reset();alarmLatched=false;buzzer.stop();buzzer.unlock();$('ticketAlert').hidden=true;renderAlerts();trains=[];selected=null;busy(true);render();try{const res=await window.rail.start({from:$('from').value,to:$('to').value,fromLocked:stationLocked.from,toLocked:stationLocked.to,date:$('date').value,startTime:$('startTime').value,endTime:$('endTime').value});if(running&&res?.error)onEvent({type:'error',text:res.error});}catch(err){onEvent({type:'error',text:err.message});}};
+$('swap').onclick=()=>{const old=$('from').value;$('from').value=$('to').value;$('to').value=old;const locked=stationLocked.from;setStationLock('from',stationLocked.to);setStationLock('to',locked);};
 $('cancel').onclick=()=>window.rail.cancel();$('official').onclick=()=>window.rail.official();$('filter').oninput=render;$('onlyAvailable').onchange=render;
 
 function syncSeats(){for(const b of $('seatFilters').children)b.setAttribute('aria-pressed',String(selectedSeats.has(b.dataset.seatFilter)));render();renderAlerts();}

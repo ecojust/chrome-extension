@@ -1,5 +1,7 @@
+import {TicketAlert,createBuzzer} from './alert.mjs';
 const $=id=>document.getElementById(id), seatNames=['商务座','一等座','二等座','软卧','硬卧','硬座','无座'];
 let trains=[],selected=null,running=false,paceTimer=null,phaseLabel='';
+const alerts=new TicketAlert(),buzzer=createBuzzer();
 function clearPace(){clearInterval(paceTimer);paceTimer=null;}
 const available=v=>v==='有'||(/^\d+$/.test(v??'')&&Number(v)>0);
 const has=s=>Object.values(s??{}).some(available);
@@ -26,18 +28,43 @@ function render(){
   $('stops').append(row);
  }
 }
-function busy(value){if(!value)clearPace();running=value;$('start').disabled=value;$('cancel').disabled=!value;$('from').disabled=value;$('to').disabled=value;$('date').disabled=value;$('swap').disabled=value;$('dot').className=value?'busy':'';if(!value)$('progress').hidden=true;}
+function renderAlerts(){
+ $('alertCount').textContent=alerts.results.size;
+ $('alertQuery').textContent=$('date').value+' · '+$('from').value+' → '+$('to').value+' · '+$('startTime').value+'–'+$('endTime').value;
+ $('alertLive').textContent=running?'后台继续查询':'查询已结束';
+ $('alarmStatus').textContent=alerts.muted?'声音已关闭':'蜂鸣提醒中';
+ $('silenceAlert').textContent=alerts.muted?'重新开启提醒':'关闭声音';
+ $('showAlerts').hidden=!alerts.results.size;$('quickMute').hidden=!alerts.results.size||alerts.muted;
+ $('showAlerts').textContent='有票结果 '+alerts.results.size+(alerts.muted?' · 已静音':' · 蜂鸣中');
+ const box=$('alertResults'),scroll=box.scrollTop;box.replaceChildren();
+ for(const r of alerts.results.values()){
+  const row=el('div',null,'alert-row'),a=el('div'),b=el('div'),c=el('div',null,'alert-seats');
+  a.append(el('div',r.no,'alert-no'),el('div',r.relation==='目标站'?'直达':r.relation==='目标前'?'短区间':'超出目的地','alert-relation'));
+  b.append(el('div',r.from+' → '+r.to,'alert-route'),el('div',r.departure+' 出发 · '+(r.arrival||'—')+' 到达','alert-time'));
+  for(const [name,v] of r.seats)c.append(el('span',name+' '+v,'alert-seat'));
+  row.append(a,b,c);box.append(row);
+ }
+ box.scrollTop=scroll;
+}
+function openAlerts(){const wasHidden=$('ticketAlert').hidden;$('ticketAlert').hidden=false;renderAlerts();if(wasHidden){$('silenceAlert').focus();Promise.resolve().then(()=>window.rail.raiseAlert?.()).catch(()=>{});}}
+function found(t,s=null){if(!alerts.observe(t,s))return false;if(!alerts.muted)buzzer.start();return true;}
+function closeAlerts(){$('ticketAlert').hidden=true;$('showAlerts').focus();}
+$('showAlerts').onclick=openAlerts;$('closeAlert').onclick=closeAlerts;
+$('silenceAlert').onclick=()=>{if(alerts.muted){alerts.rearm();buzzer.unlock();buzzer.start();}else{alerts.silence();buzzer.stop();}renderAlerts();};
+$('quickMute').onclick=()=>{alerts.silence();buzzer.stop();renderAlerts();};
+$('ticketAlert').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeAlerts();}else if(e.key==='Tab'){e.preventDefault();(document.activeElement===$('silenceAlert')?$('closeAlert'):$('silenceAlert')).focus();}});
+function busy(value){if(!value)clearPace();running=value;$('start').disabled=value;$('cancel').disabled=!value;$('from').disabled=value;$('to').disabled=value;$('date').disabled=value;$('startTime').disabled=value;$('endTime').disabled=value;$('swap').disabled=value;$('dot').className=value?'busy':'';if(!value)$('progress').hidden=true;if(alerts.results.size)renderAlerts();}
 function onEvent(e){
  if(e.type==='phase'){clearPace();phaseLabel=e.text;$('status').textContent=e.text;const p=$('progress');p.hidden=false;if(e.total){p.max=e.total;p.value=e.done??0;}else p.removeAttribute('value');}
  if(e.type==='pace'){clearPace();const end=Date.now()+e.ms;const update=()=>{const seconds=Math.max(0,Math.ceil((end-Date.now())/1000));$('status').textContent=seconds?phaseLabel+' · '+(e.batchRest?'批次休息':'低频等待')+' '+seconds+' 秒':phaseLabel;if(!seconds)clearPace();};paceTimer=setInterval(update,250);update();}
- if(e.type==='trains'){trains=e.trains;selected=trains[0]?.key??null;render();}
+ if(e.type==='trains'){trains=e.trains;selected=trains[0]?.key??null;render();let changed=false;for(const t of trains)if(found(t))changed=true;if(changed)openAlerts();}
  if(e.type==='route'){let t=trains.find(t=>t.key===e.key);if(t)t.stops=e.stops;render();}
- if(e.type==='segment'){let t=trains.find(t=>t.key===e.key);const i=t?.stops.findIndex(s=>s.code===e.stop.code&&s.name===e.stop.name);if(i>=0)t.stops[i]=e.stop;render();}
+ if(e.type==='segment'){let t=trains.find(t=>t.key===e.key);const i=t?.stops.findIndex(s=>s.code===e.stop.code&&s.name===e.stop.name);if(i>=0)t.stops[i]=e.stop;render();if(t&&found(t,e.stop))openAlerts();}
  if(e.type==='complete'){busy(false);$('status').textContent='完成：'+e.trains+' 趟车，'+e.segments+' 个额外区间；余票仅代表查询时刻。';render();}
  if(['error','cancelled'].includes(e.type)){busy(false);$('status').textContent=e.text;$('dot').className=e.type==='error'?'error':'';render();}
 }
 window.rail.stations().then(result=>{const options=result.options,today=result.today;for(const opt of options){const option=el('option',null);option.value=opt.label;$('stations').append(option);}$('date').min=today;$('date').value=today;});
 window.rail.listen(onEvent);
-$('form').onsubmit=async e=>{e.preventDefault();if(running)return;trains=[];selected=null;busy(true);render();try{const res=await window.rail.start({from:$('from').value,to:$('to').value,date:$('date').value});if(running&&res?.error)onEvent({type:'error',text:res.error});}catch(err){onEvent({type:'error',text:err.message});}};
+$('form').onsubmit=async e=>{e.preventDefault();if(running)return;if(alerts.results.size&&!alerts.muted){openAlerts();return;}alerts.reset();buzzer.stop();buzzer.unlock();$('ticketAlert').hidden=true;renderAlerts();trains=[];selected=null;busy(true);render();try{const res=await window.rail.start({from:$('from').value,to:$('to').value,date:$('date').value,startTime:$('startTime').value,endTime:$('endTime').value});if(running&&res?.error)onEvent({type:'error',text:res.error});}catch(err){onEvent({type:'error',text:err.message});}};
 $('swap').onclick=()=>{const old=$('from').value;$('from').value=$('to').value;$('to').value=old;};
 $('cancel').onclick=()=>window.rail.cancel();$('official').onclick=()=>window.rail.official();$('filter').oninput=render;$('onlyAvailable').onchange=render;

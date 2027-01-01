@@ -76,7 +76,9 @@ export class RailAPI {
  async stops(t,date,signal){return parseStops(await this.get('/otn/czxx/queryByTrainNo',{train_no:t.id,from_station_telecode:t.fromCode,to_station_telecode:t.toCode,depart_date:date},signal),t,this.rows);}
 }
 export async function scan(api,request,emit,signal){
- const {from,to,date}=request;
+ const {from,to,date,startTime="00:00",endTime="23:59"}=request;
+ const validTime=t=>typeof t==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+ if(!validTime(startTime)||!validTime(endTime)||startTime>endTime)throw Error("请选择有效的出发时间范围，开始不能晚于结束。");
  if(!from||!to||from.name===to.name||from.code===to.code||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<dateCN())throw Error('请选择不同的出发/到达站及有效乘车日期。');
  const rows=api.rows??bundledStations;
  const matches=(selection,code)=>selection.city?rows.some(x=>x[1]===code&&x[2]===selection.name):code===selection.code;
@@ -85,7 +87,7 @@ export async function scan(api,request,emit,signal){
  await api.init(signal);
  const initial=await api.tickets(from.code,to.code,date,signal);
  // Official city-level query expands recognized city codes; keep only actual requested endpoints.
- const trains=[...new Map(initial.filter(t=>matches(from,t.fromCode)&&matches(to,t.toCode)).map(t=>[t.id+'|'+t.fromCode+'|'+t.toCode,t])).values()].sort((a,b)=>a.departure.localeCompare(b.departure));
+ const trains=[...new Map(initial.filter(t=>matches(from,t.fromCode)&&matches(to,t.toCode)&&validTime(t.departure)&&t.departure>=startTime&&t.departure<=endTime).map(t=>[t.id+'|'+t.fromCode+'|'+t.toCode,t])).values()].sort((a,b)=>a.departure.localeCompare(b.departure));
  const cache=new Map([[from.code+'|'+to.code,initial]]), plan=new Map();
  for(const t of trains){t.key=t.id+'|'+t.fromCode+'|'+t.toCode;t.stops=[];}
  out({type:'trains',trains});

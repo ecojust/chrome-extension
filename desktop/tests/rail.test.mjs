@@ -17,3 +17,9 @@ test('scan includes sold out trains, actual stations, shared query and exact tra
 test('cancel stops extra requests and preserves already emitted trains',async()=>{const c=new AbortController();let n=0;const api={init:async()=>{},tickets:async()=>{n++;return structuredClone([A,B]);},stops:async()=>{c.abort();return stops(A);}};await assert.rejects(scan(api,{from:resolveStation('上海'),to:resolveStation('南京'),date},()=>{},c.signal),{name:'AbortError'});assert.equal(n,1);});
 test('HTTP limits, HTML response and invalid JSON do not become empty availability',async()=>{for(const response of [new Response('',{status:429}),new Response('<html>blocked</html>'),new Response('{"status":false}')]){const api=new RailAPI(async()=>response,{interval:0});await assert.rejects(api.tickets('SHH','NJH',date));}});
 test('empty valid query completes without further requests',async()=>{const events=[];await scan({init:async()=>{},tickets:async()=>[],stops:async()=>{throw Error('unexpected');}},{from:resolveStation('上海'),to:resolveStation('南京'),date},e=>events.push(e));assert.equal(events.at(-1).trains,0);});
+test('departure window inclusive, filters before route lookups and rejects reversed times',async()=>{
+ let queried=[],requests=0;const api={rows:bundledStations,init:async()=>{requests++},tickets:async()=>structuredClone([A,B,C]),stops:async t=>{queried.push(t.no);return stops(t);}};
+ const args={from:resolveStation('上海'),to:resolveStation('南京'),date,startTime:'09:00',endTime:'10:00'};
+ const result=await scan(api,args,()=>{});assert.deepEqual(result.map(t=>t.no),['G200','D300']);assert.deepEqual(queried,['G200','D300']);
+ await assert.rejects(scan(api,{...args,startTime:'17:00',endTime:'09:00'},()=>{}),/时间范围/);assert.equal(requests,1);
+});

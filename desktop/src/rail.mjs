@@ -1,0 +1,106 @@
+import {readFileSync} from 'node:fs';
+export const bundledStations = JSON.parse(readFileSync(new URL('./stations.json',import.meta.url)));
+const ORIGIN = 'https://kyfw.12306.cn';
+export const seatNames = ['商务座','一等座','二等座','软卧','硬卧','硬座','无座'];
+export const dateCN = (date=new Date()) => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+export function stationOptions(rows=bundledStations){
+  const cities=new Map();
+  for(const [name,code,city] of rows) if(city && !cities.has(city)) cities.set(city,code);
+  for(const [name,code,city] of rows) if(name===city) cities.set(city,code);
+  return [...[...cities].map(([name,code])=>({label:name+'（全城）',name,code,city:true})),
+    ...rows.map(([name,code,city])=>({label:name+'（车站）',name,code,city:false,area:city}))];
+}
+export function resolveStation(value,rows=bundledStations){
+ const s=String(value??'').trim(), opts=stationOptions(rows);
+ return opts.find(x=>x.label===s)??opts.find(x=>x.name===s&&x.city)??opts.find(x=>x.name===s)??null;
+}
+export function parseStationsJS(text){
+ const data=text.match(/'(@[^']+)'|"(@[^"]+)"/);
+ if(!data) throw Error('车站数据格式无效');
+ const rows=(data[1]??data[2]).split('@').filter(Boolean).map(x=>x.split('|')).filter(x=>x.length>=8&&/^[A-Z]{3}$/.test(x[2])).map(x=>[x[1],x[2],x[7],x[3]]);
+ if(rows.length<1000) throw Error('车站数据不完整');
+ return rows;
+}
+export function parseTickets(raw,rows=bundledStations){
+ if(raw?.status!==true || !Array.isArray(raw?.data?.result)) throw Error('12306 未返回有效余票数据，请稍后在官方页面核对。');
+ const codes=new Map(rows.map(x=>[x[1],x[0]])), map=raw.data.map??{};
+ const place=c=>map[c]??codes.get(c)??c;
+ return raw.data.result.map(line=>{
+  const p=line.split('|');
+  if(p.length<33||!p[2]||!p[3]) throw Error('车次数据格式发生变化');
+  const seats=Object.fromEntries(seatNames.map((n,i)=>[n,p[[32,31,30,23,28,29,26][i]]||'—']));
+  return {id:p[2],no:p[3],fromCode:p[6],toCode:p[7],from:place(p[6]),to:place(p[7]),departure:p[8],arrival:p[9],duration:p[10],seats,bookable:p[11]==='Y'};
+ });
+}
+export function parseStops(raw, train, rows=bundledStations){
+ if(raw?.status!==true||!Array.isArray(raw?.data?.data)) throw Error('12306 未返回有效经停站数据');
+ const names=new Map(rows.map(x=>[x[0],x[1]]));
+ const stops=raw.data.data.map(x=>({name:x.station_name,code:x.station_telecode||names.get(x.station_name)||null,arrival:x.arrive_time,departure:x.start_time,day:x.arrive_day_diff??null}));
+ const start=stops.findIndex(s=>s.code===train.fromCode||s.name===train.from);
+ const end=stops.findIndex((s,i)=>i>start&&(s.code===train.toCode||s.name===train.to));
+ if(start<0||end<0) throw Error('经停站无法核对实际上下车站');
+ return stops.slice(start+1).map((s,i)=>({...s,relation:i+start+1===end?'目标站':i+start+1<end?'目标前':'目标后'}));
+}
+export const hasSeats=seats=>Object.values(seats??{}).some(x=>x==='有'||(/^\d+$/.test(x)&&Number(x)>0));
+export class RailAPI {
+ constructor(fetcher=fetch,{interval=1800}={}){this.fetch=fetcher;this.interval=interval;this.last=0;this.queryPath='/otn/leftTicket/queryG';this.rows=bundledStations;}
+ async get(path,params={},signal,expect='json'){
+  signal?.throwIfAborted();
+  const wait=Math.max(0,this.last+this.interval-Date.now());
+  if(wait) await new Promise((resolve,reject)=>{const abort=()=>{clearTimeout(t);reject(signal.reason);};const t=setTimeout(()=>{signal?.removeEventListener('abort',abort);resolve();},wait);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();});
+  signal?.throwIfAborted();this.last=Date.now();
+  const url=new URL(path,ORIGIN);for(const [k,v] of Object.entries(params))url.searchParams.set(k,v);
+  const timeout=AbortSignal.timeout(20000);const combined=signal?AbortSignal.any([signal,timeout]):timeout;
+  const response=await this.fetch(url.toString(),{signal:combined,headers:{Accept:expect==='json'?'application/json, text/plain, */*':'text/html, */*'}});
+  if(response.status===403||response.status===429||response.status===503)throw Error('12306 暂时限制访问或服务繁忙，已停止查询。请稍后再试。');
+  if(!response.ok)throw Error('12306 响应 HTTP '+response.status);
+  const body=await response.text();
+  if(expect==='text')return body;
+  try{return JSON.parse(body.replace(/^\uFEFF/,''));}catch{throw Error('12306 返回了非数据页面，已停止查询。请在官方页面核对或稍后再试。');}
+ }
+ async init(signal){
+  const html=await this.get('/otn/leftTicket/init',{},signal,'text');
+  const p=html.match(/CLeftTicketUrl\s*=\s*['"]leftTicket\/(query[A-Za-z0-9]*)['"]/);
+  if(p)this.queryPath='/otn/leftTicket/'+p[1];
+ }
+ async tickets(from,to,date,signal){return parseTickets(await this.get(this.queryPath,{'leftTicketDTO.train_date':date,'leftTicketDTO.from_station':from,'leftTicketDTO.to_station':to,purpose_codes:'ADULT'},signal),this.rows);}
+ async stops(t,date,signal){return parseStops(await this.get('/otn/czxx/queryByTrainNo',{train_no:t.id,from_station_telecode:t.fromCode,to_station_telecode:t.toCode,depart_date:date},signal),t,this.rows);}
+}
+export async function scan(api,request,emit,signal){
+ const {from,to,date}=request;
+ if(!from||!to||from.name===to.name||from.code===to.code||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<dateCN())throw Error('请选择不同的出发/到达站及有效乘车日期。');
+ const rows=api.rows??bundledStations;
+ const matches=(selection,code)=>selection.city?rows.some(x=>x[1]===code&&x[2]===selection.name):code===selection.code;
+ const out=event=>{signal?.throwIfAborted();emit(event);};
+ out({type:'phase',text:'查询全部直达车次…'});
+ await api.init(signal);
+ const initial=await api.tickets(from.code,to.code,date,signal);
+ // Official city-level query expands recognized city codes; keep only actual requested endpoints.
+ const trains=[...new Map(initial.filter(t=>matches(from,t.fromCode)&&matches(to,t.toCode)).map(t=>[t.id+'|'+t.fromCode+'|'+t.toCode,t])).values()].sort((a,b)=>a.departure.localeCompare(b.departure));
+ const cache=new Map([[from.code+'|'+to.code,initial]]), plan=new Map();
+ for(const t of trains){t.key=t.id+'|'+t.fromCode+'|'+t.toCode;t.stops=[];}
+ out({type:'trains',trains});
+ for(let i=0;i<trains.length;i++){
+  const t=trains[i];out({type:'phase',text:'读取经停站 '+(i+1)+' / '+trains.length+' · '+t.no,done:i,total:trains.length});
+  const stops=await api.stops(t,date,signal);
+  for(const s of stops){
+   if(s.code===t.toCode){s.status='ok';s.seats=t.seats;}
+   else if(!s.code){s.status='unknown-station';}
+   else {s.status='pending';const key=t.fromCode+'|'+s.code;if(!plan.has(key))plan.set(key,[]);plan.get(key).push({t,s});}
+  }
+  t.stops=stops;out({type:'route',key:t.key,stops});
+ }
+ let done=0;for(const [key,items] of plan){
+  const [a,b]=key.split('|');out({type:'phase',text:'沿途余票 '+done+' / '+plan.size+' · '+items[0].t.from+' → '+items[0].s.name,done,total:plan.size});
+  let list=cache.get(key);if(!list){list=await api.tickets(a,b,date,signal);cache.set(key,list);}
+  for(const {t,s} of items){
+   // Match train identity AND exact boarding/alighting station, not the city or public train number alone.
+   const hit=list.find(x=>x.id===t.id&&x.fromCode===a&&x.toCode===b);
+   s.status=hit?'ok':'not-listed';s.seats=hit?.seats??null;
+   out({type:'segment',key:t.key,stop:s});
+  }
+  done++;
+ }
+ out({type:'complete',trains:trains.length,segments:done});
+ return trains;
+}

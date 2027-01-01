@@ -1,0 +1,41 @@
+const $=id=>document.getElementById(id), seatNames=['商务座','一等座','二等座','软卧','硬卧','硬座','无座'];
+let trains=[],selected=null,running=false;
+const available=v=>v==='有'||(/^\d+$/.test(v??'')&&Number(v)>0);
+const has=s=>Object.values(s??{}).some(available);
+const short=t=>t.stops.some(s=>s.relation==='目标前'&&s.status==='ok'&&has(s.seats));
+const el=(tag,text,cls)=>{let n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
+function render(){
+ $('count').textContent=trains.length;$('checked').textContent=trains.flatMap(t=>t.stops).filter(s=>s.status==='ok').length;
+ $('shortCount').textContent=trains.filter(short).length;$('directCount').textContent=trains.filter(t=>has(t.seats)).length;
+ let q=$('filter').value.toUpperCase(),list=trains.filter(t=>(t.no+' '+t.from+' '+t.to).toUpperCase().includes(q)&&(!$('onlyAvailable').checked||short(t)));
+ $('listCount').textContent=list.length;const sc=$('trains').scrollTop;$('trains').replaceChildren();
+ if(!list.length)$('trains').append(el('div',running?'等待结果…':'暂无匹配车次','empty'));
+ for(const t of list){
+  const b=el('button',null,'train-row'+(selected===t.key?' active':''));const top=el('div',null,'row-top'),bottom=el('div',null,'row-bottom');
+  top.append(el('strong',t.no),el('span',has(t.seats)?'直达有票':short(t)?'短区间有票':'直达暂无票','chip '+(has(t.seats)?'good':short(t)?'short':'')));
+  bottom.append(el('span',t.departure+' '+t.from),el('span',t.arrival+' '+t.to));b.append(top,bottom);b.onclick=()=>{selected=t.key;render();};$('trains').append(b);
+ }
+ $('trains').scrollTop=sc;
+ const t=trains.find(t=>t.key===selected);$('stops').replaceChildren();$('directBadge').replaceChildren();if(!t){$('trainTitle').textContent='请选择车次';$('trainRoute').textContent='查询结果将显示实际出发站到每个后续站点的余票。';const row=el('tr'),cell=el('td','暂无结果','empty');cell.colSpan=9;row.append(cell);$('stops').append(row);return;}
+ $('trainTitle').textContent=t.no+' · '+t.from+' → '+t.to;$('trainRoute').textContent=t.departure+' 出发 · '+t.arrival+' 到达 · 历时 '+t.duration;$('directBadge').append(el('span',has(t.seats)?'直达有票':'直达暂无票','chip '+(has(t.seats)?'good':'')));
+ if(!t.stops.length){const row=el('tr'),td=el('td',running?'正在读取经停站…':'经停站未取得','empty');td.colSpan=9;row.append(td);$('stops').append(row);}
+ for(const s of t.stops){
+  const row=el('tr',null,s.relation==='目标站'?'target':'');const station=el('td');station.append(el('span',s.name,'stop-name'),el('span',s.relation,'tag'));row.append(station,el('td',s.arrival||'—'));
+  for(const name of seatNames){const td=el('td'),v=s.status==='ok'?(s.seats?.[name]??'—'):s.status==='pending'?'…':s.status==='not-listed'?'未查到':'待核实';td.append(el('span',v,'seat '+(available(v)?'good':s.status==='ok'?'none':'pending')));row.append(td);}
+  $('stops').append(row);
+ }
+}
+function busy(value){running=value;$('start').disabled=value;$('cancel').disabled=!value;$('from').disabled=value;$('to').disabled=value;$('date').disabled=value;$('swap').disabled=value;$('dot').className=value?'busy':'';if(!value)$('progress').hidden=true;}
+function onEvent(e){
+ if(e.type==='phase'){$('status').textContent=e.text;const p=$('progress');p.hidden=false;if(e.total){p.max=e.total;p.value=e.done??0;}else p.removeAttribute('value');}
+ if(e.type==='trains'){trains=e.trains;selected=trains[0]?.key??null;render();}
+ if(e.type==='route'){let t=trains.find(t=>t.key===e.key);if(t)t.stops=e.stops;render();}
+ if(e.type==='segment'){let t=trains.find(t=>t.key===e.key);const i=t?.stops.findIndex(s=>s.code===e.stop.code&&s.name===e.stop.name);if(i>=0)t.stops[i]=e.stop;render();}
+ if(e.type==='complete'){busy(false);$('status').textContent='完成：'+e.trains+' 趟车，'+e.segments+' 个额外区间；余票仅代表查询时刻。';render();}
+ if(['error','cancelled'].includes(e.type)){busy(false);$('status').textContent=e.text;$('dot').className=e.type==='error'?'error':'';render();}
+}
+window.rail.stations().then(({options,today})=>{for(const opt of options){const option=el('option',null);option.value=opt.label;$('stations').append(option);}$('date').min=today;$('date').value=today;});
+window.rail.listen(onEvent);
+$('form').onsubmit=async e=>{e.preventDefault();if(running)return;trains=[];selected=null;busy(true);render();try{const res=await window.rail.start({from:$('from').value,to:$('to').value,date:$('date').value});if(running&&res?.error)onEvent({type:'error',text:res.error});}catch(err){onEvent({type:'error',text:err.message});}};
+$('swap').onclick=()=>{[$('from').value,$('to').value]=[$('to').value,$('from').value];};
+$('cancel').onclick=()=>window.rail.cancel();$('official').onclick=()=>window.rail.official();$('filter').oninput=render;$('onlyAvailable').onchange=render;

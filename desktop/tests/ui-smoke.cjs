@@ -24,7 +24,7 @@ assert.equal(await page.locator('th[data-seat="一等座"]').isVisible(),false);
 assert.equal(await page.locator('#shortCount').textContent(),'1');
 await page.locator('#showAlerts').click();assert.equal(await page.locator('#alertCount').textContent(),'1');assert.ok(!(await page.locator('#alertResults').textContent()).includes('一等座'));await page.locator('#closeAlert').click();
 await page.locator('[data-seat-filter="二等座"]').click();assert.equal(await page.locator('#shortCount').textContent(),'0');
-for(const b of await page.locator('#seatFilters button[aria-pressed=true]').all())await b.click();
+while(await page.locator('#seatFilters button[aria-pressed=true]').count())await page.locator('#seatFilters button[aria-pressed=true]').first().click();
 assert.match(await page.locator('#stops').textContent(),/未选择席别/);
 assert.equal(await page.locator('#showAlerts').isVisible(),false);
 await page.locator('#resetSeats').click();assert.equal(await page.locator('#seatFilters button[aria-pressed=true]').count(),7);assert.equal(await page.locator('#directCount').textContent(),'1');

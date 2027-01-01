@@ -1,0 +1,61 @@
+name: Publish Railway Desktop v0.2.0
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/railway-desktop-release-v0.2.0.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: railway-desktop-release-v0.2.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'ecojust/chrome-extension' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_RUN: '53135087932'
+      BUILD_SHA: '2dd4157cfce47311247e9d4af4b07bd859214b5e'
+      TAG: desktop-v0.2.0
+    steps:
+      - name: Verify successful build and collect installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" | jq -e --arg sha "$BUILD_SHA" '.head_sha == $sha and .conclusion == "success"'
+          mkdir -p download/mac download/win release
+          gh run download "$BUILD_RUN" --name railway-tauri-macOS-ARM64 --dir download/mac
+          gh run download "$BUILD_RUN" --name railway-tauri-Windows-X64 --dir download/win
+          cp download/mac/RailwayRoute-macOS.zip release/RailwayRoute-macOS-arm64.zip
+          mapfile -t installers < <(find download/win -type f -name '*.exe')
+          test "${#installers[@]}" = 1
+          cp "${installers[0]}" release/RailwayRoute-Windows-x64-setup.exe
+          unzip -t release/RailwayRoute-macOS-arm64.zip
+          file release/RailwayRoute-Windows-x64-setup.exe | grep -E 'PE32|MS Windows'
+          (cd release && sha256sum RailwayRoute-* > SHA256SUMS.txt)
+          ls -lh release
+      - name: Publish verified artifacts as GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release already exists; not modifying existing assets."
+            exit 0
+          fi
+          cat > notes.md <<'EOF'
+          ## 沿途余票 Desktop v0.2.0 · Tauri 2
+          - 输入出发地、目的地及日期，查询直达车次与实际出发站到沿途经停站的余票。
+          - 显示各席别和短区间有票筛选；支持取消及复用相同区间结果。
+          - Tauri 2 + 系统 WebView，移除 Electron。
+          - Mac Apple Silicon：下载 ZIP 解压应用；Windows x64：下载安装程序。
+          - macOS 为临时签名、未公证；Windows 安装程序未商业签名。
+          - 10 项核心测试及双平台打包通过。实际 12306 实票请求仍需本机验证；仅查询，不自动购票，遵守铁路乘车规则。
+          
+          构建来源：[已通过的 GitHub Actions](https://github.com/ecojust/chrome-extension/actions/runs/53135087932)；附 SHA256 校验文件。
+          EOF
+          gh release create "$TAG" release/* --target "$BUILD_SHA" --title "沿途余票 Desktop v0.2.0 (Tauri)" --notes-file notes.md
+          gh release view "$TAG" --json url,tagName,isDraft,assets

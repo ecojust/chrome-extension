@@ -34,8 +34,8 @@ function onEvent(e){
  if(e.type==='complete'){busy(false);$('status').textContent='完成：'+e.trains+' 趟车，'+e.segments+' 个额外区间；余票仅代表查询时刻。';render();}
  if(['error','cancelled'].includes(e.type)){busy(false);$('status').textContent=e.text;$('dot').className=e.type==='error'?'error':'';render();}
 }
-window.rail.stations().then(({options,today})=>{for(const opt of options){const option=el('option',null);option.value=opt.label;$('stations').append(option);}$('date').min=today;$('date').value=today;});
+window.rail.stations().then(result=>{const options=result.options,today=result.today;for(const opt of options){const option=el('option',null);option.value=opt.label;$('stations').append(option);}$('date').min=today;$('date').value=today;});
 window.rail.listen(onEvent);
 $('form').onsubmit=async e=>{e.preventDefault();if(running)return;trains=[];selected=null;busy(true);render();try{const res=await window.rail.start({from:$('from').value,to:$('to').value,date:$('date').value});if(running&&res?.error)onEvent({type:'error',text:res.error});}catch(err){onEvent({type:'error',text:err.message});}};
-$('swap').onclick=()=>{[$('from').value,$('to').value]=[$('to').value,$('from').value];};
+$('swap').onclick=()=>{const old=$('from').value;$('from').value=$('to').value;$('to').value=old;};
 $('cancel').onclick=()=>window.rail.cancel();$('official').onclick=()=>window.rail.official();$('filter').oninput=render;$('onlyAvailable').onchange=render;

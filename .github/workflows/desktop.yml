@@ -1,15 +1,23 @@
-name: Railway Desktop
+name: Railway Desktop (Tauri)
 on:
   workflow_dispatch:
   push:
     paths: ['desktop/**', '.github/workflows/desktop.yml']
 permissions:
   contents: read
+concurrency:
+  group: railway-desktop-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        include:
+          - os: macos-latest
+            bundles: app
+          - os: windows-latest
+            bundles: nsis
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -21,24 +29,33 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
       - run: npm ci
       - run: npm test
-      - run: npm run package
+      - run: npm run package -- --bundles ${{ matrix.bundles }}
       - name: Sign and archive macOS app
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          app=$(printf "%s\n" dist/*/*.app | head -n 1)
+          app=$(printf "%s\n" src-tauri/target/release/bundle/macos/*.app | head -n 1)
           test -d "$app"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" dist/RailwayRoute-macOS.zip
-      - name: Archive Windows app
+          mkdir -p artifacts
+          ditto -c -k --sequesterRsrc --keepParent "$app" artifacts/RailwayRoute-macOS.zip
+          ls -lh artifacts
+      - name: Collect Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/RailwayRoute-win32-*/ -DestinationPath dist/RailwayRoute-Windows.zip
+        run: |
+          New-Item -Type Directory -Path artifacts -Force
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe artifacts/
+          Get-ChildItem artifacts
       - uses: actions/upload-artifact@v4
         with:
-          name: railway-desktop-${{ runner.os }}-${{ runner.arch }}
-          path: desktop/dist/*.zip
+          name: railway-tauri-${{ runner.os }}-${{ runner.arch }}
+          path: desktop/artifacts/*
           if-no-files-found: error

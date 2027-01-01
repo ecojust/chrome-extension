@@ -10,4 +10,4 @@
 
 ## 12306 沿途余票桌面端
 
-独立 Electron 应用，见 [desktop/README.md](desktop/README.md)，不影响原 Chrome 插件。
+独立 Tauri 2 应用，见 [desktop/README.md](desktop/README.md)，不影响原 Chrome 插件。

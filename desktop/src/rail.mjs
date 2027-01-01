@@ -1,5 +1,6 @@
-import {readFileSync} from 'node:fs';
-export const bundledStations = JSON.parse(readFileSync(new URL('./stations.json',import.meta.url)));
+import bundledStations from './stations.json' with { type: 'json' };
+export {bundledStations};
+const checkAbort=signal=>{if(signal?.aborted)throw signal.reason??new DOMException('Aborted','AbortError');};
 const ORIGIN = 'https://kyfw.12306.cn';
 export const seatNames = ['商务座','一等座','二等座','软卧','硬卧','硬座','无座'];
 export const dateCN = (date=new Date()) => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
@@ -45,18 +46,25 @@ export const hasSeats=seats=>Object.values(seats??{}).some(x=>x==='有'||(/^\d+$
 export class RailAPI {
  constructor(fetcher=fetch,{interval=1800}={}){this.fetch=fetcher;this.interval=interval;this.last=0;this.queryPath='/otn/leftTicket/queryG';this.rows=bundledStations;}
  async get(path,params={},signal,expect='json'){
-  signal?.throwIfAborted();
+  checkAbort(signal);
   const wait=Math.max(0,this.last+this.interval-Date.now());
   if(wait) await new Promise((resolve,reject)=>{const abort=()=>{clearTimeout(t);reject(signal.reason);};const t=setTimeout(()=>{signal?.removeEventListener('abort',abort);resolve();},wait);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();});
-  signal?.throwIfAborted();this.last=Date.now();
+  checkAbort(signal);this.last=Date.now();
   const url=new URL(path,ORIGIN);for(const [k,v] of Object.entries(params))url.searchParams.set(k,v);
-  const timeout=AbortSignal.timeout(20000);const combined=signal?AbortSignal.any([signal,timeout]):timeout;
-  const response=await this.fetch(url.toString(),{signal:combined,headers:{Accept:expect==='json'?'application/json, text/plain, */*':'text/html, */*'}});
-  if(response.status===403||response.status===429||response.status===503)throw Error('12306 暂时限制访问或服务繁忙，已停止查询。请稍后再试。');
-  if(!response.ok)throw Error('12306 响应 HTTP '+response.status);
-  const body=await response.text();
-  if(expect==='text')return body;
-  try{return JSON.parse(body.replace(/^\uFEFF/,''));}catch{throw Error('12306 返回了非数据页面，已停止查询。请在官方页面核对或稍后再试。');}
+  // Compatible with older macOS WebKit: use a normal AbortController.
+  const controller=new AbortController();
+  const abort=()=>controller.abort(signal?.reason);
+  signal?.addEventListener('abort',abort,{once:true});
+  if(signal?.aborted)abort();
+  const timer=setTimeout(()=>controller.abort(),20000);
+  try{
+   const response=await this.fetch(url.toString(),{signal:controller.signal,headers:{Accept:expect==='json'?'application/json, text/plain, */*':'text/html, */*'}});
+   if(response.status===403||response.status===429||response.status===503)throw Error('12306 暂时限制访问或服务繁忙，已停止查询。请稍后再试。');
+   if(!response.ok)throw Error('12306 响应 HTTP '+response.status);
+   const body=await response.text();
+   if(expect==='text')return body;
+   try{return JSON.parse(body.replace(/^\uFEFF/,''));}catch{throw Error('12306 返回了非数据页面，已停止查询。请在官方页面核对或稍后再试。');}
+  }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
  }
  async init(signal){
   const html=await this.get('/otn/leftTicket/init',{},signal,'text');
@@ -71,7 +79,7 @@ export async function scan(api,request,emit,signal){
  if(!from||!to||from.name===to.name||from.code===to.code||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<dateCN())throw Error('请选择不同的出发/到达站及有效乘车日期。');
  const rows=api.rows??bundledStations;
  const matches=(selection,code)=>selection.city?rows.some(x=>x[1]===code&&x[2]===selection.name):code===selection.code;
- const out=event=>{signal?.throwIfAborted();emit(event);};
+ const out=event=>{checkAbort(signal);emit(event);};
  out({type:'phase',text:'查询全部直达车次…'});
  await api.init(signal);
  const initial=await api.tickets(from.code,to.code,date,signal);

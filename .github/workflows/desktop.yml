@@ -36,7 +36,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run package -- --bundles ${{ matrix.bundles }}
-      - name: Sign and archive macOS app
+      - name: Sign and create macOS DMG
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -44,15 +44,28 @@ jobs:
           test -d "$app"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
+          version=$(node -p "require('./package.json').version")
+          name=$(node -p "require('./package.json').productName")
+          test "$(basename "$app")" = "$name.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
           mkdir -p artifacts
-          ditto -c -k --sequesterRsrc --keepParent "$app" artifacts/RailwayRoute-macOS.zip
+          staging=$(mktemp -d)
+          trap 'rm -rf "$staging"' EXIT
+          ditto "$app" "$staging/$name.app"
+          ln -s /Applications "$staging/Applications"
+          dmg="artifacts/RailwayRoute-v$version-macOS-arm64.dmg"
+          hdiutil create -volname "$name v$version" -srcfolder "$staging" -format UDZO -ov "$dmg"
+          hdiutil verify "$dmg"
           ls -lh artifacts
       - name: Collect Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -Type Directory -Path artifacts -Force
-          Copy-Item src-tauri/target/release/bundle/nsis/*.exe artifacts/
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe)
+          if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer" }
+          Copy-Item $installers[0].FullName "artifacts/RailwayRoute-v$version-Windows-x64-setup.exe"
           Get-ChildItem artifacts
       - uses: actions/upload-artifact@v4
         with:

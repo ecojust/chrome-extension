@@ -1,4 +1,4 @@
-# 沿途余票 · Desktop
+# 事已至此，先上车吧 · Desktop
 
 由本仓库 `extensions/12306` 的沿途票务思路演进而来。独立 Tauri 2 桌面应用（Rust + 系统 WebView，不打包 Chromium 和 Node.js），不依赖 Chrome 插件。旧插件不做改动。
 
@@ -18,7 +18,7 @@ npm run package
 
 数据源为 12306 官方公开查询页面与沿途经停站数据；车站字典来自 ecojust/let-s-go 的车站表快照。官方接口可能变动/限制访问，云端遇到网页响应而不是余票 JSON，**尚未进行真实余票完整验收**。本应用不预订、支付或登录，不保证短票可续乘；请以官方购票和补票规定为准。
 
-macOS/Windows/Linux 可通过本地打包生成应用；GitHub Actions 构建 macOS arm64 的 ZIP 和 Windows x64 的 NSIS 安装程序。macOS 使用系统 WKWebView，Windows 使用 WebView2。预览版未公证。HTTP 插件仅允许访问 12306 的指定查询路径，不加载外部网页。
+macOS/Windows/Linux 可通过本地打包生成应用；GitHub Actions 构建 macOS arm64 的 DMG 和 Windows x64 的 NSIS 安装程序。macOS 使用系统 WKWebView，Windows 使用 WebView2。发布安装包文件名包含版本号；应用标识保持不变。macOS 临时签名、未公证。HTTP 插件仅允许访问 12306 的指定查询路径，不加载外部网页。
 
 ### 余票提醒与时间范围
 - 出发站、到达站、乘车日期、最早/最晚出发时间（含两端）；不在范围内的车次不读取经停站。
